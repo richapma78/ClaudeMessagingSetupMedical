@@ -1,0 +1,288 @@
+# USAGE — Claude Code Crew
+
+A practical guide to running the multi-agent Claude Code setup: what each script
+does, the exact commands, how to drive the windows day to day, and how to recover
+when something goes sideways.
+
+> Read the **⚠️ SECURITY WARNING** section before your first launch. The agents
+> start with permissions bypassed — they can run shell and git commands without
+> asking you first.
+
+---
+
+## ⚠️ SECURITY WARNING — read this first
+
+`launch_agents.ps1` starts every Claude Code window with the
+**`--dangerously-skip-permissions`** flag.
+
+**What that means in plain terms:** normally Claude Code pauses and asks for your
+approval before it runs a shell command, edits a file, deletes something, or does
+anything with side effects. That flag turns the asking **off**. Each of the four
+windows can run `git`, PowerShell, file deletes, network calls, package installs —
+**anything available in that shell — with no prompt and no confirmation.** Four
+windows. All at once. Unattended if you walk away.
+
+**This is genuinely dangerous. Treat it that way.**
+
+Do this to stay safe:
+
+- **Only ever point this at a repository and a machine you trust.** A malicious or
+  even just confused agent can run destructive commands. There is no undo prompt.
+- **Each agent is scoped to its own clone** under `agents\<name>\`, which limits
+  the blast radius — but a shell can still reach outside that folder. Do not run
+  this on a machine with sensitive files, production credentials, or access to
+  systems you can't afford to have touched.
+- **Don't run it as Administrator.** Use a normal user account so the OS itself
+  limits what a runaway command can do.
+- **Prefer a dedicated dev box, VM, or throwaway environment** for anything beyond
+  a trusted personal project. A VM you can snapshot is ideal.
+- **Watch the windows.** "Interactive" means you can see what each agent is doing.
+  Don't start a long autonomous run and leave the room the first several times —
+  learn how your agents behave before you trust them unattended.
+- **The remote is real.** Workers `git push` to your actual GitHub repo. Bad work
+  can land on a branch (never `main` automatically — see below — but still real).
+  Keep backups / branch protection on `main`.
+
+If any of that makes you uncomfortable for your situation, **don't use the bypass
+flag.** Open `launch_agents.ps1` and delete the line `$bypass = "--dangerously-skip-permissions"`
+content (set `$bypass = ""`). You'll then approve each action manually in every
+window — slower, but you're in control of every step.
+
+---
+
+## What the two scripts are for
+
+| Script | When you run it | What it does |
+|---|---|---|
+| `setup_agents.ps1` | **Once**, at the start (and again only if you change the roster) | Clones your repo once per agent, puts workers on their own branches, installs the skills and each agent's persona file. |
+| `launch_agents.ps1` | **Every working session** | Opens the interactive Claude Code windows, tiled 2×2, each pointed at its own clone. |
+
+Think of `setup` as building the workshop and `launch` as opening it for the day.
+
+---
+
+## Step 1 — Prerequisites (one-time)
+
+Make sure these are installed and working in PowerShell:
+
+```powershell
+git --version          # any recent git
+python --version       # 3.10+
+claude --version       # Claude Code installed and on PATH
+```
+
+Sign in to Claude Code once, interactively, so your Pro/Max subscription is
+authenticated (the launcher relies on this — it does not handle login):
+
+```powershell
+claude
+# follow the sign-in prompt, then exit once you're logged in
+```
+
+Put all the crew files in one folder, e.g. `C:\Projects\crew\`:
+```
+crew\
+  agent_db.py
+  setup_agents.ps1
+  launch_agents.ps1
+  skills\        (the 5 .md skill files)
+  personas\      (the 5 .md persona files)
+```
+
+> **PowerShell may block scripts the first time.** If you see
+> "running scripts is disabled on this system," allow local scripts for your user:
+> ```powershell
+> Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+> ```
+> This permits local scripts you wrote while still blocking unsigned downloaded
+> ones. Run it once.
+
+---
+
+## Step 2 — Setup (run once)
+
+```powershell
+cd C:\Projects\crew
+.\setup_agents.ps1 -RepoUrl "https://github.com/you/yourproject.git"
+```
+
+What you'll get:
+```
+agents\designer_pragmatist\    clone + CLAUDE.md + skills
+agents\designer_purist\        clone + CLAUDE.md + skills
+agents\designer_skeptic\       clone + CLAUDE.md + skills
+agents\worker_a\               clone on branch agent/worker_a
+agents\worker_b\               clone on branch agent/worker_b
+shared\agent_db.py             the copy the agents call
+state\crew.json                roster manifest the launcher reads
+```
+
+**Change the roster** (optional):
+```powershell
+.\setup_agents.ps1 -RepoUrl "..." -Designers alice,bob,carol -Workers buildA,buildB
+```
+
+Re-running `setup_agents.ps1` later is safe: it leaves existing clones alone and
+only refreshes the skills and persona files. If you edit a persona, re-run setup
+to push the change into the clones.
+
+---
+
+## Step 3 — Launch (every session)
+
+```powershell
+.\launch_agents.ps1
+```
+
+This opens the first four agents in a 2×2 grid. Because you have five agents and a
+2×2 grid holds four, pick the four you want side-by-side with `-Only`:
+
+```powershell
+# design phase: all three designers + one worker watching
+.\launch_agents.ps1 -Only designer_pragmatist,designer_purist,designer_skeptic,worker_a
+
+# build phase: both workers, two designers on hand
+.\launch_agents.ps1 -Only worker_a,worker_b,designer_purist,designer_skeptic
+```
+
+Other options:
+```powershell
+.\launch_agents.ps1 -Max 4                      # first 4 from the roster
+.\launch_agents.ps1 -ClaudeCmd "claude.cmd"     # if your launch command differs
+```
+
+If a window doesn't snap into its quadrant, it still opened — just drag it. The
+tiling is a convenience, not load-bearing.
+
+---
+
+## How to interact, day to day
+
+Each window is a **live Claude Code session**. You can talk to that persona in
+plain English, and you can invoke the shared skills (slash commands) in any
+window:
+
+| Command | Who | What it does |
+|---|---|---|
+| `/process-queue` | all | Read new team messages; act on the ones meant for this agent |
+| `/post-message <text>` | all | Post to the shared queue so others see it |
+| `/claim <path-glob>` | workers | Lock files before editing them |
+| `/release` | workers | Unlock when done |
+| `/sync` | workers | Commit, rebase on `main`, push this agent's branch |
+
+### A normal session, start to finish
+
+1. **Kick off the design debate.** Launch the three designers. In one window, give
+   them the problem in plain English (or `/post-message` the requirement). In each
+   designer window, run `/process-queue` so they see each other's posts, then let
+   them argue via `/post-message`. Nudge them ("designer_skeptic, does that scale?")
+   until they converge and one posts a summary tagged `#design-agreed`.
+
+2. **Hand off to the workers.** Launch the workers. In each, `/process-queue` —
+   they'll pick up the agreed design. Tell each worker which part to build (or let
+   the design assign it).
+
+3. **Workers build without colliding.** Each worker `/claim`s the narrow set of
+   files it needs *before editing*, implements, then `/sync` to push its branch,
+   then `/release`. If a claim is refused, that area belongs to the other worker —
+   they coordinate via `/post-message` or take different files.
+
+4. **You integrate.** Workers push to their own branches; nothing lands on `main`
+   automatically. Review the branches and merge the approved one(s) to `main`
+   yourself (or appoint one agent as the integrator). Other workers `/sync` to
+   pick up the integrated state.
+
+### Steering from outside the windows
+
+You can post into the queue from any plain PowerShell prompt without touching a
+Claude window — handy for a top-down redirect:
+
+```powershell
+cd C:\Projects\crew
+python shared\agent_db.py post --agent human --content "Drop GraphQL, go REST" --topic steering
+```
+
+Then tell the relevant windows to `/process-queue` and they'll see it.
+
+### Inspecting state yourself
+
+```powershell
+python shared\agent_db.py read --since 0        # whole conversation
+python shared\agent_db.py locks                 # who holds which file claims
+```
+
+---
+
+## The collision guarantee (why two workers are safe)
+
+Before a worker edits a file, it must `/claim` it. The claim is recorded in the
+shared database; any overlapping claim by the *other* worker is refused. So the
+two workers are physically steered onto disjoint files, which keeps `git rebase`
+trivial and prevents the classic two-agents-edit-the-same-file merge mess.
+
+- Claims **auto-expire after 30 minutes**, so a crashed window can't lock the repo
+  forever.
+- If a `/sync` rebase ever *does* report a conflict, the skill tells the worker to
+  **stop and coordinate via the queue**, not to guess at a resolution.
+- The database uses WAL mode, so all four windows read and write at once safely.
+
+### Enforced by git, not just instructions
+
+Each **worker** clone has a `pre-commit` hook installed automatically by setup. On
+every `git commit`, it asks the coordination DB whether all staged files are
+claimed by that worker. If any aren't, **git aborts the commit** with a message
+telling the worker which files to `/claim`. So the claim rule is mechanical — a
+worker physically cannot commit an unclaimed file, even if it ignores its
+instructions. (Manual commits where `AGENT_NAME`/`AGENT_DB` aren't set skip the
+check, so you can still commit by hand outside an agent window.)
+
+---
+
+## Troubleshooting
+
+**"running scripts is disabled on this system"** — run the `Set-ExecutionPolicy`
+line from Step 1.
+
+**A window opens but `claude` errors / isn't found** — `claude` isn't on PATH in a
+fresh shell, or the command differs. Test `claude --version` in a plain PowerShell
+window; if it fails, fix PATH or pass `-ClaudeCmd` with the right command.
+
+**Windows don't tile** — they still opened; drag them. Tiling depends on Win32
+window handles that occasionally aren't ready in time; it's cosmetic.
+
+**A skill says it can't find the database / `$env:AGENT_DB`** — that env var is set
+by the launcher inside each window. If you opened a window by hand, set it first:
+```powershell
+$env:AGENT_NAME = "worker_a"
+$env:AGENT_DB   = "C:\Projects\crew\shared\agent_db.py"
+```
+
+**A claim is stuck / agent crashed holding locks** — wait for the 30-minute expiry,
+or clear that agent's claims manually:
+```powershell
+python shared\agent_db.py release --agent worker_a --all
+```
+
+**A worker's commit is rejected with "not claimed"** — that's the pre-commit hook
+working as intended: the worker tried to commit a file it hadn't `/claim`ed. In
+that window, `/claim` the listed paths (if free) or back out those edits. To commit
+by hand yourself, the hook is skipped when `AGENT_NAME`/`AGENT_DB` aren't set.
+
+**Reset the whole conversation and locks** (keeps your clones and code):
+```powershell
+Remove-Item .\state\coord.db* -Force
+```
+
+**Start a clone over** — delete its `agents\<name>\` folder and re-run
+`setup_agents.ps1`.
+
+---
+
+## Billing reminder
+
+These windows run on your **Pro/Max subscription** via interactive Claude Code.
+Interactive use is fine, but heavy, continuous autonomous queue-processing across
+four windows is the kind of programmatic usage Anthropic has changed billing rules
+on more than once in 2026. Watch your usage on long sessions, and check the current
+billing page before relying on it heavily. If you hit limits, switch the launcher
+to per-instance **API keys** instead of subscription auth.
