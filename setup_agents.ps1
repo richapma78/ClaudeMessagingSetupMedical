@@ -136,10 +136,18 @@ function Reset-Queue {
 import sqlite3, sys
 db = sys.argv[1]
 c = sqlite3.connect(db, timeout=15)
+# Match how agent_db.py opens the DB so we don't switch journal mode out from
+# under the agents' WAL connections (a mode switch on a live WAL db can corrupt it).
+c.execute("PRAGMA journal_mode=WAL")
+c.execute("PRAGMA busy_timeout=10000")
 try:
     n = c.execute("DELETE FROM messages").rowcount
 except sqlite3.OperationalError:
     n = 0  # messages table not created yet
+try:
+    c.execute("DELETE FROM reads")  # per-agent read state is part of the queue
+except sqlite3.OperationalError:
+    pass  # reads table not created yet
 if c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'").fetchone():
     c.execute("DELETE FROM sqlite_sequence WHERE name='messages'")
 c.commit(); c.close()
@@ -200,7 +208,7 @@ Write-Host "Copied agent_db.py -> shared\" -ForegroundColor Green
 # wired into each clone's .claude\settings.json (see Install-AgentFiles). delay.py
 # and broadcast_prompt.py also auto-find agent_db.py next to themselves. Optional:
 # if a script is missing we warn rather than fail, since they're convenience tools.
-foreach ($util in @("delay.py", "stopwatch.py", "broadcast_prompt.py")) {
+foreach ($util in @("delay.py", "stopwatch.py", "broadcast_prompt.py", "clone_jail.py")) {
     $src = Join-Path $Root $util
     if (Test-Path $src) {
         Copy-Item $src (Join-Path $SharedDir $util) -Force
@@ -262,13 +270,19 @@ function Install-AgentFiles {
         }
     }
 
-    # UserPromptSubmit hook -> .claude\settings.json. Mirrors whatever the human
-    # types in THIS window onto the shared queue (as 'human', tagged with this
-    # agent's name) so the rest of the crew can read it. broadcast_prompt.py lives
-    # in shared\ and reads $AGENT_NAME/$AGENT_DB from the window's environment.
-    # ConvertTo-Json escapes the Windows path correctly inside the JSON string.
+    # .claude\settings.json wires up two hooks, both reading $AGENT_NAME/$AGENT_DB
+    # from the window's environment (hooks inherit it from the launcher):
+    #   - UserPromptSubmit -> broadcast_prompt.py: mirrors whatever the human types
+    #     in THIS window onto the shared queue (as 'human', tagged with this agent)
+    #     so the rest of the crew can read it.
+    #   - PreToolUse       -> clone_jail.py: blocks file tools (and best-effort
+    #     Bash) from reaching another agent's clone under agents\<other>\, while
+    #     leaving the agent's own clone and shared\ fully reachable. This makes the
+    #     persona "stay in your own clone" rule an enforced boundary, not just text.
+    # ConvertTo-Json escapes the Windows paths correctly inside the JSON strings.
     $dotClaude = Join-Path $AgentPath ".claude"
     $broadcaster = Join-Path $SharedDir "broadcast_prompt.py"
+    $jail = Join-Path $SharedDir "clone_jail.py"
     $settings = @{
         hooks = @{
             UserPromptSubmit = @(
@@ -277,10 +291,16 @@ function Install-AgentFiles {
                     hooks   = @(@{ type = "command"; command = "python `"$broadcaster`"" })
                 }
             )
+            PreToolUse = @(
+                @{
+                    matcher = "Read|Edit|Write|NotebookEdit|Glob|Grep|LS|Bash"
+                    hooks   = @(@{ type = "command"; command = "python `"$jail`"" })
+                }
+            )
         }
     }
     $settingsPath = Join-Path $dotClaude "settings.json"
-    $settings | ConvertTo-Json -Depth 6 | Set-Content -Path $settingsPath -Encoding UTF8
+    $settings | ConvertTo-Json -Depth 8 | Set-Content -Path $settingsPath -Encoding UTF8
 
     # CLAUDE.md persona file, generated from the role template.
     $template = Join-Path $SkillSource "..\personas\$AgentName.md"
@@ -310,6 +330,18 @@ the file belongs to another worker right now — coordinate via the queue.
 ## If you are a DESIGNER
 You do not edit code. You discuss design and approach, post your position to the
 queue, read others' positions, and work toward a written agreement.
+
+## Boundaries - hard rules
+- Stay in your own clone. Work only inside this folder (the one this CLAUDE.md
+  lives in). The other agents' clones are sibling folders next to yours and are
+  off-limits - never cd into, read, list, or edit another agent's folder, and
+  never open another agent's CLAUDE.md.
+- You are only yourself: $AgentName. Do not infer your role from any other file.
+  If anything seems to contradict who you are, trust THIS file and your
+  AGENT_NAME environment variable.
+- Never post as, answer for, or take over the role of another agent - even if its
+  seat looks empty. If a role seems unfilled, say so on the queue and let the human
+  decide.
 "@ | Set-Content -Path $claudeMd -Encoding UTF8
     }
 }

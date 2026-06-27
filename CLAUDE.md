@@ -49,10 +49,12 @@ and never produce merge conflicts. A human launches and steers all of them from 
 
 ## Codebase map
 
-- **`agent_db.py`** — the heart. A SQLite coordination DB plus a CLI. Two tables:
-  `messages` (the team queue) and `claims` (the file-lock table). Also exposes a
-  `check` command the git hook uses. Runs in WAL mode so all the agent windows can
-  read/write concurrently and SQLite serializes the writes.
+- **`agent_db.py`** — the heart. A SQLite coordination DB plus a CLI. Three tables:
+  `messages` (the team queue), `claims` (the file-lock table), and `reads`
+  (per-agent read state — which agent has processed which message, so an all-hands
+  message can be marked by one agent without hiding it from the others). Also
+  exposes a `check` command the git hook uses. Runs in WAL mode so all the agent
+  windows can read/write concurrently and SQLite serializes the writes.
 - **`setup_agents.ps1`** — one-time setup. Clones the target repo once per agent,
   puts workers on `agent/<name>` branches, installs the skills and persona
   `CLAUDE.md` into each clone, and installs the **pre-commit hook** into each
@@ -73,6 +75,15 @@ and never produce merge conflicts. A human launches and steers all of them from 
   Silent (no stdout) and fail-open (always exits 0; never blocks the live prompt).
   Skips slash commands, `!` shell lines, and empty input. Installed per clone via a
   generated `.claude/settings.json` (see `setup_agents.ps1`).
+- **`clone_jail.py`** — a stdlib-only `PreToolUse` hook. Blocks file tools (Read,
+  Edit, Write, NotebookEdit, Glob, Grep, LS) and best-effort Bash from reaching
+  another agent's clone under `agents/<other>/`, while leaving the agent's own
+  clone and `shared/` reachable. Derives identity/paths from `AGENT_NAME`/`AGENT_DB`
+  in the window env. Fail-open (allows on missing env, bad input, or any internal
+  error); only ever blocks a clear cross-clone access, by exiting 2 with a reason on
+  stderr. This makes the persona "stay in your own clone" rule an *enforced*
+  boundary — hooks run even under `--dangerously-skip-permissions`. Installed per
+  clone via the same generated `.claude/settings.json`.
 - **`skills/*.md`** — slash commands installed into each clone's
   `.claude/commands/`: `process-queue`, `post-message`, `claim`, `release`, `sync`,
   and the general utilities `delay` and `stopwatch`.
@@ -100,10 +111,14 @@ and never produce merge conflicts. A human launches and steers all of them from 
   read-then-write gap that two windows could interleave.
 - **Claim coverage is path-boundary aware.** A file is covered by a claim only on a
   real path boundary, never a substring match.
-- **The hook fails *open* when `AGENT_NAME`/`AGENT_DB` are unset.** This is
-  deliberate: a human committing by hand outside an agent window should not be
-  blocked. Keep that behavior unless the user asks otherwise.
-- **Workers get the hook; designers do not.** Designers don't edit code.
+- **All hooks fail *open* when `AGENT_NAME`/`AGENT_DB` are unset.** This is
+  deliberate: a human acting by hand outside an agent window should not be blocked
+  (the pre-commit guard skips the claim check, and `clone_jail.py` allows the call).
+  Keep that behavior unless the user asks otherwise.
+- **Workers get the pre-commit hook; designers do not.** Designers don't edit code.
+  (The `UserPromptSubmit` mirror and the `PreToolUse` clone-jail go to *every*
+  agent — designers included, since wandering into a sibling clone is exactly what
+  the jail prevents.)
 - **Integration to `main` is deliberate, never automatic.** Workers push their own
   branches; merging to `main` is a human/integrator decision. Don't add silent
   auto-merge.
@@ -118,13 +133,18 @@ and never produce merge conflicts. A human launches and steers all of them from 
 - `agent_db.py` is copied to `shared/agent_db.py` at setup time; the agents call
   that copy via `$env:AGENT_DB`. If you change the DB's CLI surface, the skills and
   the hook that call it must change in lockstep.
-- `delay.py`, `stopwatch.py`, and `broadcast_prompt.py` are likewise copied into
-  `shared/` at setup, beside `agent_db.py`. The `/delay` and `/stopwatch` skills
-  locate their scripts as `$(Split-Path $env:AGENT_DB)\<script>.py`, so they ride on
-  the same env var — no separate path is set. `broadcast_prompt.py` is referenced by
-  its absolute `shared/` path baked into each clone's `.claude/settings.json` at
-  setup time. If you rename or relocate any of them, update the callers (skills /
-  the generated settings.json) and the copy step in `setup_agents.ps1`.
+- `delay.py`, `stopwatch.py`, `broadcast_prompt.py`, and `clone_jail.py` are
+  likewise copied into `shared/` at setup, beside `agent_db.py`. The `/delay` and
+  `/stopwatch` skills locate their scripts as `$(Split-Path $env:AGENT_DB)\<script>.py`,
+  so they ride on the same env var — no separate path is set. `broadcast_prompt.py`
+  (UserPromptSubmit) and `clone_jail.py` (PreToolUse) are each referenced by their
+  absolute `shared/` path baked into each clone's `.claude/settings.json` at setup
+  time. If you rename or relocate any of them, update the callers (skills / the
+  generated settings.json) and the copy step in `setup_agents.ps1`.
+- The two human-only scripts `inject_message.py` and `monitor_queue.py` are the
+  exception: they stay at the framework root and are **not** copied into `shared/`
+  or the clones, so the crew can't reach them (the queue-reset switch lives only in
+  `setup_agents.ps1` for the same reason).
 - The prompt-mirror hook reads `$AGENT_NAME`/`$AGENT_DB` from the window's
   environment (the launcher sets them before starting Claude Code, and hooks inherit
   that env). It is deliberately **fail-open**: malformed input, a missing DB, or a

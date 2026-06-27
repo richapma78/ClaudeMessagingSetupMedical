@@ -32,6 +32,14 @@ Do this to stay safe:
   the blast radius — but a shell can still reach outside that folder. Do not run
   this on a machine with sensitive files, production credentials, or access to
   systems you can't afford to have touched.
+- **Agents are fenced out of each other's clones.** A `PreToolUse` hook
+  (`clone_jail.py`, installed into every clone) blocks an agent's file tools — and,
+  best-effort, Bash — from reading or editing another agent's `agents\<other>\`
+  folder, so a confused agent can't pick up the wrong persona by reading a sibling's
+  `CLAUDE.md`. Its own clone and the `shared\` folder stay fully usable. This holds
+  even with the bypass flag on (hooks always run). Note: Bash is only best-effort —
+  the structured file tools are the reliable fence; it is not a security sandbox
+  against a determined agent.
 - **Don't run it as Administrator.** Use a normal user account so the OS itself
   limits what a runaway command can do.
 - **Prefer a dedicated dev box, VM, or throwaway environment** for anything beyond

@@ -19,6 +19,7 @@ builds — those live in the target repo.
 ## Coordination & safety
 
 - [x] Agents communicate through a single shared queue.
+- [x] Read state is per-agent, not global: marking a message processed clears it only from that agent's queue, so an all-hands message addressed to several agents stays visible to each until they each handle it. (Was a global `processed` flag; now a per-agent `reads` table.)
 - [x] Posting a message never fails on the content itself — arbitrary prose (newlines, quotes, apostrophes, parentheses, citations) survives intact, with no shell-quoting gymnastics required of the agent. *(`post` accepts `--stdin`; the `/post-message` skill pipes a here-string to it for any multi-line body.)*
 - [x] Two code workers never edit the same file simultaneously.
 - [x] File claims are atomic — all requested paths granted, or none.
@@ -27,6 +28,8 @@ builds — those live in the target repo.
 - [x] A crashed agent cannot hold a lock forever (claims auto-expire).
 - [x] Multiple windows can read/write the coordination store concurrently without corruption.
 - [x] A worker cannot **commit** a file it has not claimed (enforced by git, not just instructions).
+- [x] Each agent stays in its own clone and identity: personas forbid navigating into another agent's sibling folder, reading another agent's `CLAUDE.md`, or posting as/taking over another role. *(Persona instruction only — not enforced under `--dangerously-skip-permissions`; a PreToolUse "jail" hook would make it hard enforcement.)*
+- [x] Cross-clone access is *enforced*, not just instructed: a `PreToolUse` hook (`clone_jail.py`) blocks file tools (and best-effort Bash) from reaching another agent's clone, while leaving the agent's own clone and `shared/` reachable. Works even under `--dangerously-skip-permissions`. *(Bash remains a best-effort residual gap — see clone_jail.py.)*
 - [ ] A worker is warned (not just blocked) when it *edits* an unclaimed file, before commit time.
 - [ ] Stale-claim expiry window is configurable per project (currently fixed at 30 min).
 

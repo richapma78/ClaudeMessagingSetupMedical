@@ -84,8 +84,23 @@ def init_db():
                 epoch     INTEGER NOT NULL
             )
         """)
+        # Per-agent read state. The `processed` column above is a single global
+        # flag, which is wrong when messages have multiple addressees: one agent
+        # marking an all-hands message would hide it from everyone else. Instead we
+        # track read state per (agent, message): a message is "unprocessed for me"
+        # until I have a row here. `processed` is kept only for backward compat and
+        # is no longer used to decide what an agent still needs to see.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS reads (
+                agent      TEXT NOT NULL,
+                message_id INTEGER NOT NULL,
+                ts         TEXT NOT NULL,
+                PRIMARY KEY (agent, message_id)
+            )
+        """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_msg_proc ON messages(processed)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_claim_agent ON claims(agent)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_reads_agent ON reads(agent)")
 
 
 # ── claim expiry ──────────────────────────────────────────────────────────────
@@ -201,16 +216,23 @@ def post(agent: str, content: str, topic: str = None, role: str = "agent") -> in
 
 
 def read(since_id: int = 0, unprocessed_only: bool = False,
-         exclude_agent: str = None) -> list[dict]:
+         exclude_agent: str = None, reader: str = None) -> list[dict]:
     """Return queue messages with id > since_id, oldest first.
 
-    unprocessed_only -> only rows not yet marked processed.
+    unprocessed_only -> only rows this READER has not yet marked read. Read state
+                        is per-agent (the `reads` table), so an all-hands message
+                        stays unprocessed for each agent until that agent marks it
+                        itself. Requires `reader`.
+    reader           -> the agent asking; whose per-agent read state to filter by.
     exclude_agent    -> omit rows authored by this agent (pass your own name to
                         hide your own posts so you only see the rest of the crew).
     """
+    if unprocessed_only and not reader:
+        raise ValueError("unprocessed_only requires a reader (whose read state to check)")
     clauses, params = ["id>?"], [since_id]
     if unprocessed_only:
-        clauses.append("processed=0")
+        clauses.append("id NOT IN (SELECT message_id FROM reads WHERE agent=?)")
+        params.append(reader)
     if exclude_agent:
         clauses.append("agent<>?")
         params.append(exclude_agent)
@@ -220,9 +242,13 @@ def read(since_id: int = 0, unprocessed_only: bool = False,
     return [dict(r) for r in rows]
 
 
-def mark_processed(ids: list[int]):
+def mark_read(agent: str, ids: list[int]):
+    """Record that `agent` has processed these message ids. Per-agent: marking a
+    message read for one agent does not hide it from the others."""
     with get_conn() as conn:
-        conn.executemany("UPDATE messages SET processed=1 WHERE id=?", [(i,) for i in ids])
+        conn.executemany(
+            "INSERT OR IGNORE INTO reads(agent, message_id, ts) VALUES(?,?,?)",
+            [(agent, i, now()) for i in ids])
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
@@ -252,11 +278,16 @@ def main():
     p.add_argument("--role", default="agent")
 
     rd = sub.add_parser("read"); rd.add_argument("--since", type=int, default=0)
-    rd.add_argument("--unprocessed", action="store_true")
+    rd.add_argument("--unprocessed", action="store_true",
+                    help="only messages YOU (--agent) haven't marked read yet; requires --agent")
+    rd.add_argument("--agent", metavar="AGENT",
+                    help="the reader; whose per-agent read state --unprocessed filters by")
     rd.add_argument("--exclude", metavar="AGENT",
                     help="omit messages authored by AGENT (pass your own name to hide your own posts)")
 
-    mp = sub.add_parser("mark"); mp.add_argument("--ids", required=True, nargs="+", type=int)
+    mp = sub.add_parser("mark"); mp.add_argument("--agent", required=True,
+                    help="the agent marking these read (read state is per-agent)")
+    mp.add_argument("--ids", required=True, nargs="+", type=int)
 
     ck = sub.add_parser("check", help="Exit non-zero if any path isn't claimed by --agent")
     ck.add_argument("--agent", required=True)
@@ -280,9 +311,12 @@ def main():
             ap.error("post requires --content TEXT or --stdin")
         _print({"ok": True, "id": post(args.agent, content, args.topic, args.role)})
     elif args.cmd == "read":
-        _print(read(args.since, unprocessed_only=args.unprocessed, exclude_agent=args.exclude))
+        if args.unprocessed and not args.agent:
+            ap.error("read --unprocessed requires --agent (read state is per-agent)")
+        _print(read(args.since, unprocessed_only=args.unprocessed,
+                    exclude_agent=args.exclude, reader=args.agent))
     elif args.cmd == "mark":
-        mark_processed(args.ids); _print({"ok": True, "marked": args.ids})
+        mark_read(args.agent, args.ids); _print({"ok": True, "agent": args.agent, "marked": args.ids})
     elif args.cmd == "check":
         paths = list(args.paths)
         if args.stdin:

@@ -6,14 +6,16 @@ Run this to catch up on what the rest of the crew has said and to act on anythin
 addressed to you.
 
 Steps:
-1. Read new messages since the last id you processed. Run:
+1. Read the messages you personally haven't handled yet. Run:
    ```
-   python "$env:AGENT_DB" read --unprocessed --since 0 --exclude "$env:AGENT_NAME"
+   python "$env:AGENT_DB" read --unprocessed --since 0 --agent "$env:AGENT_NAME" --exclude "$env:AGENT_NAME"
    ```
    (The launcher sets `$env:AGENT_DB` to the shared agent_db.py path, and
-   `$env:AGENT_NAME` to your own name.) `--exclude "$env:AGENT_NAME"` hides your
-   own posts so you only see the rest of the crew — drop it if you ever want to
-   review what you yourself have said.
+   `$env:AGENT_NAME` to your own name.) Read state is **per-agent**: `--agent
+   "$env:AGENT_NAME"` filters to messages *you* haven't marked read, so an
+   all-hands message stays visible to every other agent until each of them marks
+   it. `--exclude "$env:AGENT_NAME"` additionally hides your own posts so you only
+   see the rest of the crew — drop it if you ever want to review what you said.
 
 2. Summarize for yourself what is new, then decide what is relevant to YOU
    (`$env:AGENT_NAME`). The list already excludes your own posts; still ignore
@@ -33,10 +35,14 @@ Steps:
    design question and you are a designer, form a position. If it is a coding
    task and you are a worker, follow the claim-before-edit rule (see /claim).
 
-4. When you have handled a message, mark it processed so it doesn't resurface:
+4. When you have handled a message, mark it read **for yourself** so it doesn't
+   resurface for you:
    ```
-   python "$env:AGENT_DB" mark --ids <id1> <id2> ...
+   python "$env:AGENT_DB" mark --agent "$env:AGENT_NAME" --ids <id1> <id2> ...
    ```
+   This only clears the message from *your* queue. All-hands messages are now safe
+   to mark — the other addressees still see them until they each mark them. (You no
+   longer need to leave shared messages unmarked to protect the others.)
 
 5. If your action produced something the team should know (a decision, a
    position, a completed change), post it back with /post-message.
