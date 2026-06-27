@@ -1,0 +1,7 @@
+# Local test sandbox (created by hand / by tests)
+sandbox/
+
+# Generated runtime dirs if the scripts are ever run from the repo root
+agents/
+shared/
+state/

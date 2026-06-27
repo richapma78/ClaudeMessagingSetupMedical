@@ -8,8 +8,11 @@
     - checks out a per-agent branch (workers only)
     - drops a role-specific CLAUDE.md (persona + rules + how to use the queue/locks)
     - installs the shared skills into the clone's .claude\commands\
-  It also creates the shared coordination DB folder and copies agent_db.py to a
-  shared location every agent can reach.
+    - writes a .claude\settings.json UserPromptSubmit hook that mirrors whatever the
+      human types in that window onto the shared queue (tagged with the agent name)
+  It also creates the shared coordination DB folder and copies agent_db.py — plus
+  the utility scripts delay.py and stopwatch.py — to a shared location every agent
+  can reach.
 
   Run this ONCE. Re-running is safe: existing clones are left alone (it skips
   any agent folder that already has a .git), only refreshing CLAUDE.md + skills.
@@ -25,11 +28,13 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$RepoUrl,
 
-    # Discussion personas (interactive, no code edits). Add/remove freely.
-    [string[]]$Designers = @("designer_pragmatist", "designer_purist", "designer_skeptic"),
+    # Discussion personas (interactive, no code edits). If omitted, derived from
+    # the personas\ folder (every persona*.md that isn't a worker).
+    [string[]]$Designers,
 
-    # Code workers (own a branch, claim file locks before editing).
-    [string[]]$Workers   = @("worker_a", "worker_b"),
+    # Code workers (own a branch, claim file locks before editing). If omitted,
+    # derived from the personas\ folder (every worker*.md).
+    [string[]]$Workers,
 
     [string]$Root = $PSScriptRoot
 )
@@ -56,12 +61,51 @@ if (-not (Test-Path $DbSource)) {
 Copy-Item $DbSource (Join-Path $SharedDir "agent_db.py") -Force
 Write-Host "Copied agent_db.py -> shared\" -ForegroundColor Green
 
+# Utility scripts live in shared\ too, beside agent_db.py. The /delay and
+# /stopwatch skills (available to every agent) reach them via
+# $(Split-Path $env:AGENT_DB); broadcast_prompt.py is the UserPromptSubmit hook
+# wired into each clone's .claude\settings.json (see Install-AgentFiles). delay.py
+# and broadcast_prompt.py also auto-find agent_db.py next to themselves. Optional:
+# if a script is missing we warn rather than fail, since they're convenience tools.
+foreach ($util in @("delay.py", "stopwatch.py", "broadcast_prompt.py")) {
+    $src = Join-Path $Root $util
+    if (Test-Path $src) {
+        Copy-Item $src (Join-Path $SharedDir $util) -Force
+        Write-Host "Copied $util -> shared\" -ForegroundColor Green
+    }
+    else {
+        Write-Warning "$util not found next to this script - the feature that uses it won't work until it's added."
+    }
+}
+
 # --- skills (shared by all agents) --------------------------------------------
 # Skills live in this script's folder under .\skills\ and get copied into each
 # clone's .claude\commands\ so Claude Code exposes them as /slash commands.
 $SkillSource = Join-Path $Root "skills"
 if (-not (Test-Path $SkillSource)) {
     throw "skills\ folder not found next to this script."
+}
+
+# --- roster: explicit params, or derived from the personas\ folder ------------
+# The set of agents to spawn is, by default, exactly the personas you've authored:
+# every personas\*.md becomes an agent. Files named worker*.md are code workers
+# (own a branch + get the pre-commit hook); the rest are designers. Pass
+# -Designers / -Workers to override this auto-detection.
+$PersonaDir = Join-Path $Root "personas"
+if (-not $Designers -and -not $Workers) {
+    if (-not (Test-Path $PersonaDir)) {
+        throw "No -Designers/-Workers given and no personas\ folder at $PersonaDir to derive them from."
+    }
+    $personaNames = @(Get-ChildItem -Path $PersonaDir -Filter *.md | ForEach-Object { $_.BaseName })
+    if ($personaNames.Count -eq 0) {
+        throw "personas\ folder is empty - nothing to spawn. Add persona .md files or pass -Designers/-Workers."
+    }
+    $Workers   = @($personaNames | Where-Object { $_ -like 'worker*' }  | Sort-Object)
+    $Designers = @($personaNames | Where-Object { $_ -notlike 'worker*' } | Sort-Object)
+    Write-Host "Roster derived from personas\:" -ForegroundColor Cyan
+    Write-Host "  designers ($($Designers.Count)): $($Designers -join ', ')"
+    Write-Host "  workers   ($($Workers.Count)): $($Workers -join ', ')"
+    Write-Host ""
 }
 
 function Install-AgentFiles {
@@ -71,6 +115,26 @@ function Install-AgentFiles {
     $cmds = Join-Path $AgentPath ".claude\commands"
     New-Item -ItemType Directory -Force -Path $cmds | Out-Null
     Copy-Item (Join-Path $SkillSource "*") $cmds -Recurse -Force
+
+    # UserPromptSubmit hook -> .claude\settings.json. Mirrors whatever the human
+    # types in THIS window onto the shared queue (as 'human', tagged with this
+    # agent's name) so the rest of the crew can read it. broadcast_prompt.py lives
+    # in shared\ and reads $AGENT_NAME/$AGENT_DB from the window's environment.
+    # ConvertTo-Json escapes the Windows path correctly inside the JSON string.
+    $dotClaude = Join-Path $AgentPath ".claude"
+    $broadcaster = Join-Path $SharedDir "broadcast_prompt.py"
+    $settings = @{
+        hooks = @{
+            UserPromptSubmit = @(
+                @{
+                    matcher = ""
+                    hooks   = @(@{ type = "command"; command = "python `"$broadcaster`"" })
+                }
+            )
+        }
+    }
+    $settingsPath = Join-Path $dotClaude "settings.json"
+    $settings | ConvertTo-Json -Depth 6 | Set-Content -Path $settingsPath -Encoding UTF8
 
     # CLAUDE.md persona file, generated from the role template.
     $template = Join-Path $SkillSource "..\personas\$AgentName.md"
@@ -163,7 +227,15 @@ function New-AgentClone {
     try {
         if ($Kind -eq "worker") {
             # Each worker gets its own long-lived branch off the default branch.
-            git checkout -b "agent/$Name" 2>$null
+            # git writes "Switched to a new branch" to stderr; redirecting that
+            # while $ErrorActionPreference='Stop' would raise a terminating error,
+            # so we silence it inside a scope with the preference relaxed and check
+            # the real exit code instead.
+            $null = & {
+                $ErrorActionPreference = 'Continue'
+                git checkout -b "agent/$Name" 2>&1
+            }
+            if ($LASTEXITCODE -ne 0) { throw "[$Name] failed to create branch agent/$Name" }
             Write-Host "[$Name] on branch agent/$Name"
         }
     }

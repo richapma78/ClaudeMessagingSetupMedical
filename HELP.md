@@ -55,7 +55,7 @@ window — slower, but you're in control of every step.
 | Script | When you run it | What it does |
 |---|---|---|
 | `setup_agents.ps1` | **Once**, at the start (and again only if you change the roster) | Clones your repo once per agent, puts workers on their own branches, installs the skills and each agent's persona file. |
-| `launch_agents.ps1` | **Every working session** | Opens the interactive Claude Code windows, tiled 2×2, each pointed at its own clone. |
+| `launch_agents.ps1` | **Every working session** | Opens one interactive Claude Code window per agent, each pointed at its own clone (arrange the windows yourself). |
 
 Think of `setup` as building the workshop and `launch` as opening it for the day.
 
@@ -134,8 +134,9 @@ to push the change into the clones.
 .\launch_agents.ps1
 ```
 
-This opens the first four agents in a 2×2 grid. Because you have five agents and a
-2×2 grid holds four, pick the four you want side-by-side with `-Only`:
+This opens **one window per agent** (every folder setup created), each titled
+`CC: <agent>`. Windows open wherever the OS places them — arrange/tile them
+yourself. To launch only a subset:
 
 ```powershell
 # design phase: all three designers + one worker watching
@@ -148,11 +149,12 @@ This opens the first four agents in a 2×2 grid. Because you have five agents an
 Other options:
 ```powershell
 .\launch_agents.ps1 -Max 4                      # first 4 from the roster
+.\launch_agents.ps1 -DryRun                     # show what would launch, open nothing
 .\launch_agents.ps1 -ClaudeCmd "claude.cmd"     # if your launch command differs
 ```
 
-If a window doesn't snap into its quadrant, it still opened — just drag it. The
-tiling is a convenience, not load-bearing.
+Each agent opens as its own window (a separate Windows Terminal window when
+available), so you can move, resize, snap, or maximize them however suits you.
 
 ---
 
@@ -247,8 +249,9 @@ line from Step 1.
 fresh shell, or the command differs. Test `claude --version` in a plain PowerShell
 window; if it fails, fix PATH or pass `-ClaudeCmd` with the right command.
 
-**Windows don't tile** — they still opened; drag them. Tiling depends on Win32
-window handles that occasionally aren't ready in time; it's cosmetic.
+**Windows all open in one place / overlap** — that's expected; the launcher leaves
+placement to the OS. Drag, snap (Win+arrows), or use Windows' "Cascade / Show
+windows side by side" (right-click the taskbar) to arrange them.
 
 **A skill says it can't find the database / `$env:AGENT_DB`** — that env var is set
 by the launcher inside each window. If you opened a window by hand, set it first:

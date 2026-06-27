@@ -200,15 +200,23 @@ def post(agent: str, content: str, topic: str = None, role: str = "agent") -> in
         return cur.lastrowid
 
 
-def read(since_id: int = 0, unprocessed_only: bool = False) -> list[dict]:
+def read(since_id: int = 0, unprocessed_only: bool = False,
+         exclude_agent: str = None) -> list[dict]:
+    """Return queue messages with id > since_id, oldest first.
+
+    unprocessed_only -> only rows not yet marked processed.
+    exclude_agent    -> omit rows authored by this agent (pass your own name to
+                        hide your own posts so you only see the rest of the crew).
+    """
+    clauses, params = ["id>?"], [since_id]
+    if unprocessed_only:
+        clauses.append("processed=0")
+    if exclude_agent:
+        clauses.append("agent<>?")
+        params.append(exclude_agent)
+    sql = "SELECT * FROM messages WHERE " + " AND ".join(clauses) + " ORDER BY id"
     with get_conn() as conn:
-        if unprocessed_only:
-            rows = conn.execute(
-                "SELECT * FROM messages WHERE id>? AND processed=0 ORDER BY id", (since_id,)
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM messages WHERE id>? ORDER BY id", (since_id,)).fetchall()
+        rows = conn.execute(sql, params).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -242,6 +250,8 @@ def main():
 
     rd = sub.add_parser("read"); rd.add_argument("--since", type=int, default=0)
     rd.add_argument("--unprocessed", action="store_true")
+    rd.add_argument("--exclude", metavar="AGENT",
+                    help="omit messages authored by AGENT (pass your own name to hide your own posts)")
 
     mp = sub.add_parser("mark"); mp.add_argument("--ids", required=True, nargs="+", type=int)
 
@@ -261,7 +271,7 @@ def main():
     elif args.cmd == "post":
         _print({"ok": True, "id": post(args.agent, args.content, args.topic, args.role)})
     elif args.cmd == "read":
-        _print(read(args.since, unprocessed_only=args.unprocessed))
+        _print(read(args.since, unprocessed_only=args.unprocessed, exclude_agent=args.exclude))
     elif args.cmd == "mark":
         mark_processed(args.ids); _print({"ok": True, "marked": args.ids})
     elif args.cmd == "check":

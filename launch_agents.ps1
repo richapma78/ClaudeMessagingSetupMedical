@@ -1,75 +1,125 @@
 <#
 .SYNOPSIS
-  Launch the Claude Code crew as interactive, tiled PowerShell windows (2x2).
+  Launch the Claude Code crew as interactive PowerShell windows, one per agent.
 
 .DESCRIPTION
-  Reads state\crew.json, then for each agent opens a native PowerShell window that:
+  Detects the agent folders setup created, then for each agent opens a native
+  window (a separate Windows Terminal window when available) that:
     - cd's into that agent's clone
     - sets $env:AGENT_NAME and $env:AGENT_DB so the skills work
     - starts Claude Code INTERACTIVELY with permissions bypassed
-  The four windows are then positioned into a 2x2 grid using Win32 MoveWindow so
-  you can watch and talk to all of them at once.
+  Windows open wherever the OS places them - arrange/tile them yourself however
+  you like (each is titled "CC: <agent>" so they're easy to tell apart).
 
   Interactive (not headless): each window is a live Claude Code session you can
   type into. The agents act on the shared queue when you (or they) invoke the
   /process-queue, /post-message, /claim, /release, /sync skills.
 
 .PARAMETER Max
-  How many windows to launch (default 4 -> a 2x2 grid). If you have 3 designers +
-  2 workers = 5 agents, the default launches the first 4; pass -Max 5 etc. or use
-  -Only to choose which.
+  Optional cap on how many windows to launch. Default 0 = launch EVERY agent that
+  setup created a folder for. Pass e.g. -Max 4 to only open the first four.
 
 .PARAMETER Only
   Explicit list of agent names to launch (overrides Max). e.g.
   -Only designer_pragmatist,designer_purist,designer_skeptic,worker_a
 
+.PARAMETER DryRun
+  Don't open any windows or start Claude. Just print which agents would launch.
+
 .PARAMETER ClaudeCmd
   The Claude Code launch command. Default "claude". Change if yours differs.
 
 .EXAMPLE
-  .\launch_agents.ps1
+  .\launch_agents.ps1                 # launch every agent setup created
+  .\launch_agents.ps1 -DryRun         # show what would launch, open nothing
   .\launch_agents.ps1 -Only designer_pragmatist,designer_purist,worker_a,worker_b
 #>
 
 param(
-    [int]$Max = 4,
+    [int]$Max = 0,            # 0 = launch every detected agent
     [string[]]$Only,
+    [switch]$DryRun,
     [string]$ClaudeCmd = "claude",
     [string]$Root = $PSScriptRoot
 )
 
 $ErrorActionPreference = "Stop"
 
-# --- load crew manifest -------------------------------------------------------
-$crewPath = Join-Path $Root "state\crew.json"
-if (-not (Test-Path $crewPath)) {
-    throw "state\crew.json not found. Run .\setup_agents.ps1 first."
+# --- discover agents from the folders setup created ---------------------------
+# The roster is simply whatever personal folders exist under agents\. We detect
+# every one that has a CLAUDE.md (i.e. that setup actually provisioned) and launch
+# them all. crew.json (written by setup) is used only to order them nicely
+# (designers first, then workers); any folder not in it is still launched.
+$AgentsDir = Join-Path $Root "agents"
+if (-not (Test-Path $AgentsDir)) {
+    throw "$AgentsDir not found. Run .\setup_agents.ps1 first."
 }
-$crew = Get-Content $crewPath -Raw | ConvertFrom-Json
 
-$allAgents = @()
-$allAgents += $crew.designers
-$allAgents += $crew.workers
+$onDisk = @(Get-ChildItem -Path $AgentsDir -Directory |
+    Where-Object { Test-Path (Join-Path $_.FullName "CLAUDE.md") } |
+    Select-Object -ExpandProperty Name)
+if ($onDisk.Count -eq 0) {
+    throw "No provisioned agent folders found under $AgentsDir. Run setup first."
+}
+
+# Preferred order from crew.json, then any extra folders not listed there.
+$ordered = @()
+$crewPath = Join-Path $Root "state\crew.json"
+if (Test-Path $crewPath) {
+    $crew = Get-Content $crewPath -Raw | ConvertFrom-Json
+    foreach ($n in (@($crew.designers) + @($crew.workers))) {
+        if (($onDisk -contains $n) -and ($ordered -notcontains $n)) { $ordered += $n }
+    }
+}
+foreach ($n in ($onDisk | Sort-Object)) {
+    if ($ordered -notcontains $n) { $ordered += $n }
+}
 
 if ($Only) {
-    $agents = $Only
+    foreach ($m in @($Only | Where-Object { $ordered -notcontains $_ })) {
+        Write-Warning "No clone for '$m' under agents\ - skipping."
+    }
+    $agents = @($Only | Where-Object { $ordered -contains $_ })
+} elseif ($Max -gt 0) {
+    $agents = @($ordered | Select-Object -First $Max)
 } else {
-    $agents = $allAgents | Select-Object -First $Max
+    $agents = $ordered
 }
+if ($agents.Count -eq 0) { throw "No agents selected to launch." }
 
 $dbPath = Join-Path $Root "shared\agent_db.py"
 if (-not (Test-Path $dbPath)) { throw "shared\agent_db.py missing. Re-run setup_agents.ps1." }
 
-Write-Host "Launching:" -ForegroundColor Cyan
+Write-Host "Detected $($onDisk.Count) agent folder(s); launching $($agents.Count):" -ForegroundColor Cyan
 $agents | ForEach-Object { Write-Host "  $_" }
+
+# --- dry run: show what would launch, then stop -------------------------------
+if ($DryRun) {
+    Write-Host ""
+    Write-Host "[DryRun] Would launch $($agents.Count) agent(s):" -ForegroundColor Yellow
+    $agents | ForEach-Object { Write-Host ("  {0,-24} ->  agents\{0}" -f $_) }
+    Write-Host "[DryRun] No windows opened, no Claude started." -ForegroundColor Yellow
+    return
+}
 
 # --- the permission-bypass flag ----------------------------------------------
 # This is the "don't prompt me for every action" flag. It is powerful: each
 # window can run shell/git unattended. Keep these windows on a project you trust.
 $bypass = "--dangerously-skip-permissions"
 
+# Prefer Windows Terminal, launching each agent in its own NEW window (-w new) so
+# agents open as separate windows rather than collapsing into tabs of an existing
+# WT window. Fall back to a plain console window if wt.exe isn't installed.
+# Window placement is left to the OS - arrange them however you like.
+$wt = Get-Command wt.exe -ErrorAction SilentlyContinue
+if ($wt) {
+    Write-Host "Launching via Windows Terminal (one new window per agent)." -ForegroundColor DarkGray
+} else {
+    Write-Host "wt.exe not found - launching plain console windows." -ForegroundColor DarkGray
+}
+
 # --- launch one window per agent ---------------------------------------------
-$procs = @()
+$launched = 0
 foreach ($name in $agents) {
     $agentDir = Join-Path $Root "agents\$name"
     if (-not (Test-Path $agentDir)) {
@@ -77,8 +127,8 @@ foreach ($name in $agents) {
         continue
     }
 
-    # The command the new PowerShell window runs:
-    #   set env -> cd -> start interactive claude with bypass
+    # The command the new window runs: title -> env -> cd -> interactive claude.
+    # The title "CC: <name>" just labels the window so you can tell them apart.
     $inner = @"
 `$host.UI.RawUI.WindowTitle = 'CC: $name'
 `$env:AGENT_NAME = '$name'
@@ -90,69 +140,21 @@ Write-Host 'Interactive Claude Code. Skills: /process-queue /post-message /claim
 "@
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
 
-    $p = Start-Process powershell.exe `
-        -ArgumentList "-NoExit", "-EncodedCommand", $encoded `
-        -PassThru
-    $procs += [pscustomobject]@{ Name = $name; Proc = $p }
-    Start-Sleep -Milliseconds 600   # let the window spawn before the next
-}
-
-if ($procs.Count -eq 0) { throw "No windows launched." }
-
-# --- tile the windows into a 2x2 grid -----------------------------------------
-# Uses Win32 MoveWindow via Add-Type. We wait for each window handle to exist,
-# then place it in its quadrant of the primary screen's working area.
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public static class Win32 {
-    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-}
-"@
-
-Add-Type -AssemblyName System.Windows.Forms
-$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$halfW = [int]($wa.Width  / 2)
-$halfH = [int]($wa.Height / 2)
-
-# Quadrant order: TL, TR, BL, BR
-$quad = @(
-    @{ X = $wa.X;          Y = $wa.Y },
-    @{ X = $wa.X + $halfW; Y = $wa.Y },
-    @{ X = $wa.X;          Y = $wa.Y + $halfH },
-    @{ X = $wa.X + $halfW; Y = $wa.Y + $halfH }
-)
-
-Start-Sleep -Seconds 2  # give Claude Code a moment to fully render its UI
-
-for ($i = 0; $i -lt [Math]::Min($procs.Count, 4); $i++) {
-    $proc = $procs[$i].Proc
-    # Wait (briefly) for a usable main window handle.
-    $tries = 0
-    while ($proc.MainWindowHandle -eq 0 -and $tries -lt 20) {
-        Start-Sleep -Milliseconds 250
-        $proc.Refresh()
-        $tries++
-    }
-    $h = $proc.MainWindowHandle
-    if ($h -ne 0) {
-        $q = $quad[$i]
-        [Win32]::ShowWindow($h, 1) | Out-Null   # SW_NORMAL (un-maximize first)
-        [Win32]::MoveWindow($h, $q.X, $q.Y, $halfW, $halfH, $true) | Out-Null
-        Write-Host "Tiled $($procs[$i].Name) -> quadrant $($i+1)" -ForegroundColor Green
+    if ($wt) {
+        # "-w new" forces a separate window. Keep this minimal: passing wt's
+        # --title is a trap - Start-Process arg-quoting mangles a value with a
+        # space ("CC: name") down to "CC:". The inner shell sets the title instead.
+        Start-Process wt.exe -ArgumentList @(
+            "-w", "new", "powershell.exe", "-NoExit", "-EncodedCommand", $encoded) | Out-Null
     } else {
-        Write-Warning "Couldn't get window handle for $($procs[$i].Name) to tile it."
+        Start-Process powershell.exe -ArgumentList "-NoExit", "-EncodedCommand", $encoded | Out-Null
     }
+    $launched++
+    Start-Sleep -Milliseconds 500   # stagger so each opens as its own window
 }
 
-if ($procs.Count -gt 4) {
-    Write-Host ""
-    Write-Host "Note: launched $($procs.Count) agents but only 4 fit the 2x2 grid." -ForegroundColor Yellow
-    Write-Host "The extras opened as normal windows. Use -Only to pick which 4 to tile," -ForegroundColor Yellow
-    Write-Host "or run a second screen." -ForegroundColor Yellow
-}
+if ($launched -eq 0) { throw "No windows launched." }
 
 Write-Host ""
-Write-Host "Crew is live. Talk to any window. In each, try:  /process-queue" -ForegroundColor Cyan
+Write-Host "Launched $launched agent window(s). Arrange/tile them however you like." -ForegroundColor Cyan
+Write-Host "Talk to any window. In each, try:  /process-queue" -ForegroundColor Cyan
