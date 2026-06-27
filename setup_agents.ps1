@@ -219,6 +219,24 @@ foreach ($util in @("delay.py", "stopwatch.py", "broadcast_prompt.py", "clone_ja
     }
 }
 
+# patient.md is the crew's INPUT (diagnosis + history). It lives in shared\ so every
+# agent reads one copy and the human edits one copy. Seed it from the root template
+# ONLY if shared\patient.md does not already exist, so re-running setup never wipes
+# real patient data the human has entered. treatment_plan.md (the OUTPUT) is created
+# by the coordinator at run time and is intentionally not pre-seeded here.
+$patientSrc = Join-Path $Root "patient.md"
+$patientDst = Join-Path $SharedDir "patient.md"
+if (Test-Path $patientDst) {
+    Write-Host "shared\patient.md already exists - left as-is (your patient data)." -ForegroundColor Yellow
+}
+elseif (Test-Path $patientSrc) {
+    Copy-Item $patientSrc $patientDst -Force
+    Write-Host "Seeded patient.md template -> shared\ (fill it in before running)." -ForegroundColor Green
+}
+else {
+    Write-Warning "patient.md template not found next to this script - the crew will have no input file until you create shared\patient.md."
+}
+
 # --- skills (shared by all agents) --------------------------------------------
 # Skills live in this script's folder under .\skills\ and get copied into each
 # clone's .claude\commands\ so Claude Code exposes them as /slash commands.

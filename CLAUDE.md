@@ -7,9 +7,10 @@ orchestration framework that launches and coordinates a *crew* of other Claude
 Code agents. You can think of this project as the **Claude messaging-queue
 framework** — the source code for the machine, not the workers the machine runs.
 
-**You are NOT one of the crew agents.** The agents named `designer_pragmatist`,
-`designer_purist`, `designer_skeptic`, `worker_a`, and `worker_b` are *separate*
-Claude Code processes that this framework spawns into their own tiled windows.
+**You are NOT one of the crew agents.** The agents named `coordinator`,
+`doctor_western`, `doctor_eastern`, `holistic_doctor`, and `biologist` (the current
+clinical-crew roster under `personas/`) are *separate* Claude Code processes that
+this framework spawns into their own tiled windows.
 Each of them:
 
 - runs in its own clone of a **different** project (the repo the user is building),
