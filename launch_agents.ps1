@@ -40,10 +40,56 @@ param(
     [string[]]$Only,
     [switch]$DryRun,
     [string]$ClaudeCmd = "claude",
-    [string]$Root = $PSScriptRoot
+    [string]$Root = $PSScriptRoot,
+
+    # Show usage and exit. Also triggered by the bare tokens /?, --help, --?, -?
+    # (caught via $HelpArgs below).
+    [switch]$Help,
+
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$HelpArgs
 )
 
 $ErrorActionPreference = "Stop"
+
+function Show-Usage {
+    $script = Split-Path -Leaf $PSCommandPath
+    Write-Host @"
+$script - launch the Claude Code crew as interactive windows, one per agent.
+
+Detects the agent folders setup created, then for each agent opens a native
+window (a separate Windows Terminal window when available) that cd's into that
+agent's clone, sets `$env:AGENT_NAME / `$env:AGENT_DB, and starts Claude Code
+INTERACTIVELY with permissions bypassed. Each window is titled "CC: <agent>".
+
+USAGE:
+  .\$script [-Max <n>] [-Only <names>] [-DryRun] [-ClaudeCmd <cmd>] [-Root <path>]
+  .\$script -Help
+
+PARAMETERS:
+  -Max       <n>        Cap how many windows to launch. Default 0 = launch every
+                        detected agent. -Max 4 opens only the first four.
+  -Only      <names>    Explicit list of agent names to launch (overrides -Max).
+  -DryRun               Print which agents would launch; open nothing.
+  -ClaudeCmd <cmd>      The Claude Code launch command. Default "claude".
+  -Root      <path>     Framework root. Default: the script's own folder.
+  -Help, /?, --help, --?   Show this help and exit.
+
+EXAMPLES:
+  .\$script                 # launch every agent setup created
+  .\$script -DryRun         # show what would launch, open nothing
+  .\$script -Only designer_pragmatist,designer_purist,worker_a,worker_b
+"@
+}
+
+# Friendly help detection: -Help switch, or any of the bare help tokens passed as
+# loose arguments (PowerShell won't bind /?, --help, --? to a parameter, so they
+# land in $HelpArgs or in $Only as the first string-typed positional).
+$helpTokens = @('/?', '--help', '--?', '-?', '/help', '-h')
+$wantHelp = $Help.IsPresent `
+    -or ($Only | Where-Object { $helpTokens -contains $_ }) `
+    -or ($HelpArgs | Where-Object { $helpTokens -contains $_ })
+if ($wantHelp) { Show-Usage; return }
 
 # --- discover agents from the folders setup created ---------------------------
 # The roster is simply whatever personal folders exist under agents\. We detect

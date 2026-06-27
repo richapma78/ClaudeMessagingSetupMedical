@@ -35,6 +35,9 @@ Other options:
      --json           print a machine-readable result line at the end
      --message <txt>  include a note in the output / json
 
+Help:
+     -h, --help, /?, --?, /help, -?    show this help and exit
+
 Exit codes: 0 = completed, 130 = interrupted (Ctrl+C), 2 = bad arguments.
 
 Stdlib only - no third-party dependencies (same rule as agent_db.py).
@@ -51,6 +54,10 @@ from pathlib import Path
 from datetime import datetime
 
 _UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+# Extra help tokens beyond argparse's built-in -h/--help, so the tool answers to
+# whatever a user reaches for (matches the .ps1 launchers' help switches).
+HELP_TOKENS = {"/?", "--?", "/help", "-?"}
 
 
 def parse_duration(text: str) -> float:
@@ -165,7 +172,7 @@ def run_hooks(args, result: dict):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Artificial pause that costs no AI tokens.",
+        description=(__doc__ or "").strip(),
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("duration", nargs="?",
                     help="how long to wait: 30, 30s, 5m, 1h30m, 500ms ...")
@@ -188,6 +195,11 @@ def main(argv=None):
     ap.add_argument("--agent", help="agent name for --post (default: $AGENT_NAME or 'delay')")
     ap.add_argument("--topic", help="topic for --post")
     ap.add_argument("--db", help="path to agent_db.py for --post (default: $AGENT_DB)")
+
+    # Catch the alternate help tokens before argparse rejects them as bad args.
+    if any(a in HELP_TOKENS for a in (sys.argv[1:] if argv is None else argv)):
+        ap.print_help()
+        return 0
 
     args = ap.parse_args(argv)
 

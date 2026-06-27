@@ -39,6 +39,9 @@ Common options:
     --json        print a machine-readable result line instead of prose
     --quiet       suppress normal output (errors still print)
 
+Help:
+    -h, --help, /?, --?, /help, -?    show this help and exit
+
 Exit codes: 0 = ok, 1 = no such / bad watch state, 2 = bad arguments.
 
 Stdlib only - no third-party dependencies (same rule as agent_db.py / delay.py).
@@ -213,9 +216,14 @@ def cmd_reset(args) -> int:
     return 0
 
 
+# Extra help tokens beyond argparse's built-in -h/--help, so the tool answers to
+# whatever a user reaches for (matches the .ps1 launchers' help switches).
+HELP_TOKENS = {"/?", "--?", "/help", "-?"}
+
+
 def build_parser():
     ap = argparse.ArgumentParser(
-        description="A minute-resolution stopwatch (start / elapsed / stop).",
+        description=(__doc__ or "").strip(),
         formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
 
@@ -252,7 +260,13 @@ def build_parser():
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    parser = build_parser()
+    # Catch the alternate help tokens before argparse rejects them as bad args.
+    if any(a in HELP_TOKENS for a in argv):
+        parser.print_help()
+        return 0
+    args = parser.parse_args(argv)
     return args.func(args)
 
 

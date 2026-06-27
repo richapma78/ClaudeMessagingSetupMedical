@@ -25,7 +25,9 @@
 #>
 
 param(
-    [Parameter(Mandatory = $true)]
+    # The GitHub URL every agent clones. Required for a real run (omit it only when
+    # asking for help). Not declared Mandatory so that `--help` / `/?` don't trigger
+    # an interactive prompt for it.
     [string]$RepoUrl,
 
     # Discussion personas (interactive, no code edits). If omitted, derived from
@@ -36,10 +38,65 @@ param(
     # derived from the personas\ folder (every worker*.md).
     [string[]]$Workers,
 
-    [string]$Root = $PSScriptRoot
+    [string]$Root = $PSScriptRoot,
+
+    # Show usage and exit. Also triggered by the bare tokens /?, --help, --?, -?
+    # (caught via $HelpArgs below) so the script is friendly to whatever the user types.
+    [switch]$Help,
+
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$HelpArgs
 )
 
 $ErrorActionPreference = "Stop"
+
+function Show-Usage {
+    $script = Split-Path -Leaf $PSCommandPath
+    Write-Host @"
+$script - one-time setup for the Claude Code multi-agent crew.
+
+For each agent it creates agents\<name>\ with its own clone of the source repo,
+checks out a per-agent branch (workers only), drops a role-specific CLAUDE.md,
+installs the shared skills + prompt-mirror hook, and (for workers) the pre-commit
+claim guard. Also copies agent_db.py and the utility scripts into shared\.
+
+Run this ONCE. Re-running is safe: existing clones are left alone (it skips any
+agent folder that already has a .git), only refreshing CLAUDE.md + skills.
+
+USAGE:
+  .\$script -RepoUrl <url> [-Designers <names>] [-Workers <names>] [-Root <path>]
+  .\$script -Help
+
+PARAMETERS:
+  -RepoUrl   <url>      (required) The GitHub URL every agent clones.
+  -Designers <names>    Discussion personas (no code edits). Default: every
+                        personas\*.md that is NOT named worker*.
+  -Workers   <names>    Code workers (own a branch, claim locks). Default: every
+                        personas\worker*.md.
+  -Root      <path>     Framework root. Default: the script's own folder.
+  -Help, /?, --help, --?   Show this help and exit.
+
+EXAMPLES:
+  .\$script -RepoUrl "https://github.com/you/yourproject.git"
+  .\$script -RepoUrl "https://github.com/you/yourproject.git" ``
+            -Designers designer_pragmatist,designer_purist -Workers worker_a,worker_b
+"@
+}
+
+# Friendly help detection: -Help switch, or any of the bare help tokens passed as
+# loose arguments (PowerShell won't bind /?, --help, --? to a parameter, so they
+# land in $HelpArgs or, for the first positional, in $RepoUrl).
+$helpTokens = @('/?', '--help', '--?', '-?', '/help', '-h')
+$wantHelp = $Help.IsPresent `
+    -or ($RepoUrl -and $helpTokens -contains $RepoUrl) `
+    -or ($HelpArgs | Where-Object { $helpTokens -contains $_ })
+if ($wantHelp) { Show-Usage; return }
+
+if (-not $RepoUrl) {
+    Write-Host "ERROR: -RepoUrl is required.`n" -ForegroundColor Red
+    Show-Usage
+    exit 1
+}
 
 Write-Host "=== Claude Code crew setup ===" -ForegroundColor Cyan
 Write-Host "Root:  $Root"
