@@ -29,9 +29,16 @@
 .PARAMETER ClaudeCmd
   The Claude Code launch command. Default "claude". Change if yours differs.
 
+.PARAMETER NoControl
+  Skip the extra human "control" terminal. By default the launcher opens one more
+  PowerShell window (titled "CC: human (control)") running the live queue monitor
+  (monitor_queue.py) so you can watch the crew and post steering messages inline.
+  -NoControl opens only the agent windows.
+
 .EXAMPLE
-  .\launch_agents.ps1                 # launch every agent setup created
+  .\launch_agents.ps1                 # launch every agent + your control terminal
   .\launch_agents.ps1 -DryRun         # show what would launch, open nothing
+  .\launch_agents.ps1 -NoControl      # agent windows only, no human control terminal
   .\launch_agents.ps1 -Only designer_pragmatist,designer_purist,worker_a,worker_b
 #>
 
@@ -41,6 +48,12 @@ param(
     [switch]$DryRun,
     [string]$ClaudeCmd = "claude",
     [string]$Root = $PSScriptRoot,
+
+    # By default the launcher also opens ONE extra PowerShell window for you, the
+    # human: a "control" terminal that runs the live queue monitor (monitor_queue.py)
+    # so you can watch the crew talk and type steering messages straight in. Pass
+    # -NoControl to skip it and only open the agent windows.
+    [switch]$NoControl,
 
     # Show usage and exit. Also triggered by the bare tokens /?, --help, --?, -?
     # (caught via $HelpArgs below).
@@ -62,8 +75,12 @@ window (a separate Windows Terminal window when available) that cd's into that
 agent's clone, sets `$env:AGENT_NAME / `$env:AGENT_DB, and starts Claude Code
 INTERACTIVELY with permissions bypassed. Each window is titled "CC: <agent>".
 
+By default it ALSO opens one extra "control" window for you (the human): a
+PowerShell terminal running the live queue monitor so you can watch the crew and
+type steering messages straight in. Use -NoControl to skip it.
+
 USAGE:
-  .\$script [-Max <n>] [-Only <names>] [-DryRun] [-ClaudeCmd <cmd>] [-Root <path>]
+  .\$script [-Max <n>] [-Only <names>] [-DryRun] [-ClaudeCmd <cmd>] [-NoControl] [-Root <path>]
   .\$script -Help
 
 PARAMETERS:
@@ -72,12 +89,15 @@ PARAMETERS:
   -Only      <names>    Explicit list of agent names to launch (overrides -Max).
   -DryRun               Print which agents would launch; open nothing.
   -ClaudeCmd <cmd>      The Claude Code launch command. Default "claude".
+  -NoControl            Don't open the human control terminal (live queue monitor).
+                        By default it opens as the "CC: human (control)" window.
   -Root      <path>     Framework root. Default: the script's own folder.
   -Help, /?, --help, --?   Show this help and exit.
 
 EXAMPLES:
-  .\$script                 # launch every agent setup created
+  .\$script                 # launch every agent + your control terminal
   .\$script -DryRun         # show what would launch, open nothing
+  .\$script -NoControl      # agent windows only, no human control terminal
   .\$script -Only designer_pragmatist,designer_purist,worker_a,worker_b
 "@
 }
@@ -144,6 +164,9 @@ if ($DryRun) {
     Write-Host ""
     Write-Host "[DryRun] Would launch $($agents.Count) agent(s):" -ForegroundColor Yellow
     $agents | ForEach-Object { Write-Host ("  {0,-24} ->  agents\{0}" -f $_) }
+    if (-not $NoControl) {
+        Write-Host "  (plus 1 human control terminal running monitor_queue.py)" -ForegroundColor Yellow
+    }
     Write-Host "[DryRun] No windows opened, no Claude started." -ForegroundColor Yellow
     return
 }
@@ -201,6 +224,44 @@ Write-Host 'Interactive Claude Code. Skills: /process-queue /post-message /claim
 
 if ($launched -eq 0) { throw "No windows launched." }
 
+# --- human control terminal ---------------------------------------------------
+# One extra PowerShell window for you, the human. It sets AGENT_NAME=human and
+# points at the shared DB, cd's to the framework root, and launches the live queue
+# monitor (monitor_queue.py) so you can watch the conversation and type steering
+# messages straight in. If the monitor script isn't present it falls back to a
+# plain shell with the human commands printed. Skipped with -NoControl.
+if (-not $NoControl) {
+    $coordDb = Join-Path $Root "shared\state\coord.db"
+    $monitor = Join-Path $Root "monitor_queue.py"
+    $ctrlInner = @"
+`$host.UI.RawUI.WindowTitle = 'CC: human (control)'
+`$env:AGENT_NAME = 'human'
+`$env:AGENT_DB   = '$dbPath'
+`$env:COORD_DB   = '$coordDb'
+Set-Location '$Root'
+Write-Host '=== human control terminal ===' -ForegroundColor Green
+Write-Host 'Steer the crew from here. Messages you post go on the queue as author human.' -ForegroundColor DarkGray
+Write-Host 'Handy commands (this is a normal shell after you /quit the monitor):' -ForegroundColor DarkGray
+Write-Host '  python monitor_queue.py            live feed + type to post (starting now)' -ForegroundColor DarkGray
+Write-Host '  python inject_message.py "..."     post a single steering message' -ForegroundColor DarkGray
+Write-Host '  python shared\agent_db.py read     dump the whole queue' -ForegroundColor DarkGray
+Write-Host ''
+if (Test-Path '$monitor') { python '$monitor' }
+else { Write-Host 'monitor_queue.py not found at the root - plain control shell.' -ForegroundColor Yellow }
+"@
+    $ctrlEncoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ctrlInner))
+    if ($wt) {
+        Start-Process wt.exe -ArgumentList @(
+            "-w", "new", "powershell.exe", "-NoExit", "-EncodedCommand", $ctrlEncoded) | Out-Null
+    } else {
+        Start-Process powershell.exe -ArgumentList "-NoExit", "-EncodedCommand", $ctrlEncoded | Out-Null
+    }
+    Write-Host "Opened your human control terminal (live queue monitor)." -ForegroundColor Cyan
+}
+
 Write-Host ""
 Write-Host "Launched $launched agent window(s). Arrange/tile them however you like." -ForegroundColor Cyan
 Write-Host "Talk to any window. In each, try:  /process-queue" -ForegroundColor Cyan
+if (-not $NoControl) {
+    Write-Host "Your control terminal is the 'CC: human (control)' window." -ForegroundColor Cyan
+}

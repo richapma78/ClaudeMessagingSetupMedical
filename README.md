@@ -20,8 +20,10 @@ the code workers never collide.
 | `delay.py` | Token-free pause (a wait that runs zero inference). Every agent's `/delay` skill. |
 | `stopwatch.py` | Minute-resolution stopwatch (start/elapsed/stop). Every agent's `/stopwatch` skill. |
 | `broadcast_prompt.py` | UserPromptSubmit hook: mirrors whatever you type in a window onto the shared queue (as `human`, tagged with that window's agent). |
-| `setup_agents.ps1` | One-time: clones the repo per agent, installs skills + persona CLAUDE.md. |
-| `launch_agents.ps1` | Opens interactive Claude Code per agent in a tiled 2×2 grid. |
+| `setup_agents.ps1` | One-time: clones the repo per agent, installs skills + persona CLAUDE.md. Also `-ResetQueue` to wipe the message queue between sessions (human-only). |
+| `launch_agents.ps1` | Opens interactive Claude Code per agent, plus a human **control terminal** (live queue monitor). |
+| `inject_message.py` | **Human-only.** Post one steering message to the queue from a plain terminal. Not given to the agents. |
+| `monitor_queue.py` | **Human-only.** Live feed of the queue + type messages straight in. The control terminal runs this. |
 | `skills/` | Slash commands installed into each clone: process-queue, post-message, claim, release, sync, plus the general-purpose delay, stopwatch. |
 | `personas/` | Per-agent CLAUDE.md templates (3 designers, 2 workers). |
 | `onboarding.md` | Project context for the crew. **Edit this before running setup** — it's copied into every agent's clone for them to read. |
@@ -81,10 +83,16 @@ opens as its own window (a separate Windows Terminal window when available), tit
 **arrange/tile them yourself** however you like. The roster follows whatever you
 set up — there's no fixed four.
 
+It also opens **one extra window for you** — a `CC: human (control)` PowerShell
+terminal running the live queue monitor (`monitor_queue.py`). Watch the crew talk
+there and type steering messages straight in (they post as author `human`). Pass
+`-NoControl` to skip it.
+
 Useful flags:
 
 ```powershell
 .\launch_agents.ps1 -DryRun                 # print who'd launch, open nothing
+.\launch_agents.ps1 -NoControl              # agent windows only, no control terminal
 .\launch_agents.ps1 -Max 4                  # cap to the first N agents
 .\launch_agents.ps1 -Only designer_pragmatist,designer_purist,worker_a,worker_b
 ```
@@ -112,10 +120,23 @@ persona directly, or invoke the shared skills:
    `/claim` disjoint file areas, implement, `/sync`, and post their branch ready.
 3. You merge approved branches to `main` (or have a designated integrator do it).
 
-You can also drop messages in from outside any window:
+You can also steer the crew from outside the agent windows. The `CC: human
+(control)` terminal is already a live monitor you can type into; from any other
+plain terminal you have two human-only helpers (kept at the framework root, never
+copied into the agents' clones):
 ```powershell
-python shared\agent_db.py post --agent human --content "switch to API keys" --topic steering
+python monitor_queue.py                              # live feed + type to post
+python inject_message.py "switch to API keys" --topic steering   # one-shot post
+python inject_message.py --to worker_a "rebase first"            # address one agent
 ```
+
+**Resetting the queue.** Between sessions you can wipe the message history (and
+nothing else — file-lock claims and clones stay) with a human-only setup switch:
+```powershell
+.\setup_agents.ps1 -ResetQueue
+```
+This is deliberately human-only: the agents have no skill or command to reset the
+queue or release each other's locks.
 
 **Talking to the crew just by typing.** Every clone gets a `UserPromptSubmit` hook
 (`shared\broadcast_prompt.py`, wired via `.claude\settings.json`) that mirrors

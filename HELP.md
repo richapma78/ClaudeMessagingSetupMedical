@@ -85,6 +85,8 @@ crew\
   agent_db.py
   setup_agents.ps1
   launch_agents.ps1
+  inject_message.py   (human-only: post one steering message)
+  monitor_queue.py    (human-only: live queue feed + type to post)
   onboarding.md  (project context you fill in; copied into every clone)
   skills\        (the 5 .md skill files)
   personas\      (the 5 .md persona files)
@@ -165,6 +167,15 @@ Other options:
 Each agent opens as its own window (a separate Windows Terminal window when
 available), so you can move, resize, snap, or maximize them however suits you.
 
+The launcher also opens **one extra window for you**: a `CC: human (control)`
+PowerShell terminal running the live queue monitor (`monitor_queue.py`). Use it to
+watch the whole conversation and post steering messages by just typing them. Add
+`-NoControl` if you only want the agent windows:
+
+```powershell
+.\launch_agents.ps1 -NoControl                  # agent windows only
+```
+
 ---
 
 ## How to interact, day to day
@@ -205,15 +216,26 @@ window:
 
 ### Steering from outside the windows
 
-You can post into the queue from any plain PowerShell prompt without touching a
-Claude window — handy for a top-down redirect:
+The fastest way is the **control terminal** the launcher opens for you
+(`CC: human (control)`): it shows the live queue and posts whatever you type as
+author `human`. End a line with ` #topic` to tag a thread; type `/quit` to drop to
+a normal shell.
+
+From any other plain terminal you have two human-only helpers (they live at the
+framework root and are **never** copied into the agents' clones, so only you can
+run them):
 
 ```powershell
 cd C:\Projects\crew
-python shared\agent_db.py post --agent human --content "Drop GraphQL, go REST" --topic steering
+python monitor_queue.py                                  # live feed + type to post
+python inject_message.py "Drop GraphQL, go REST" --topic steering   # one-shot post
+python inject_message.py --to worker_a "rebase before you push"     # address one agent
+echo "a long, multi-line note" | python inject_message.py --stdin   # piped body
 ```
 
-Then tell the relevant windows to `/process-queue` and they'll see it.
+Then tell the relevant windows to `/process-queue` and they'll see it. (The old
+`python shared\agent_db.py post --agent human ...` form still works too — the
+helpers above are just friendlier wrappers around it.)
 
 ### Inspecting state yourself
 
@@ -280,9 +302,18 @@ working as intended: the worker tried to commit a file it hadn't `/claim`ed. In
 that window, `/claim` the listed paths (if free) or back out those edits. To commit
 by hand yourself, the hook is skipped when `AGENT_NAME`/`AGENT_DB` aren't set.
 
-**Reset the whole conversation and locks** (keeps your clones and code):
+**Reset just the message queue** (keeps file-lock claims, clones, and code) — the
+human-only setup switch:
 ```powershell
-Remove-Item .\state\coord.db* -Force
+.\setup_agents.ps1 -ResetQueue
+```
+The agents themselves have no way to do this; clearing the queue (or releasing
+locks) is deliberately a human-only action.
+
+**Reset the whole conversation and locks** (keeps your clones and code) — delete
+the coordination DB; it's recreated empty on next use:
+```powershell
+Remove-Item .\shared\state\coord.db* -Force
 ```
 
 **Start a clone over** — delete its `agents\<name>\` folder and re-run

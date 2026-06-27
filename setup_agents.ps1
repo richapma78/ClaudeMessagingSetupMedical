@@ -19,10 +19,21 @@
   any agent folder that already has a .git), only refreshing CLAUDE.md + skills.
 
 .PARAMETER RepoUrl
-  The GitHub URL every agent clones. Required.
+  The GitHub URL every agent clones. Required for setup.
+
+.PARAMETER ResetQueue
+  Clear the shared message queue (the messages table only — file-lock claims and
+  the clones are left intact) and exit. If -RepoUrl is also supplied, the queue is
+  cleared first and setup then runs. This is a deliberately human-only control:
+  no agent skill or CLI command resets the queue, so the crew cannot wipe their
+  own conversation history on their own.
 
 .EXAMPLE
   .\setup_agents.ps1 -RepoUrl "https://github.com/you/yourproject.git"
+
+.EXAMPLE
+  .\setup_agents.ps1 -ResetQueue
+  Wipes the message queue between sessions while leaving locks and clones alone.
 #>
 
 param(
@@ -40,6 +51,13 @@ param(
     [string[]]$Workers,
 
     [string]$Root = $PSScriptRoot,
+
+    # Clear the shared message queue (the `messages` table) and exit, unless a
+    # -RepoUrl is also given, in which case the queue is cleared first and setup
+    # then proceeds. File-lock claims and the clones are left untouched. This is a
+    # deliberately HUMAN-ONLY control: there is no agent skill or CLI command that
+    # resets the queue, so the crew cannot wipe their own conversation.
+    [switch]$ResetQueue,
 
     # Show usage and exit. Also triggered by the bare tokens /?, --help, --?, -?
     # (caught via $HelpArgs below) so the script is friendly to whatever the user types.
@@ -66,21 +84,27 @@ agent folder that already has a .git), only refreshing CLAUDE.md + skills.
 
 USAGE:
   .\$script -RepoUrl <url> [-Designers <names>] [-Workers <names>] [-Root <path>]
+  .\$script -ResetQueue [-RepoUrl <url>]
   .\$script -Help
 
 PARAMETERS:
-  -RepoUrl   <url>      (required) The GitHub URL every agent clones.
-  -Designers <names>    Discussion personas (no code edits). Default: every
+  -RepoUrl    <url>     (required for setup) The GitHub URL every agent clones.
+  -Designers  <names>   Discussion personas (no code edits). Default: every
                         personas\*.md that is NOT named worker*.
-  -Workers   <names>    Code workers (own a branch, claim locks). Default: every
+  -Workers    <names>   Code workers (own a branch, claim locks). Default: every
                         personas\worker*.md.
-  -Root      <path>     Framework root. Default: the script's own folder.
+  -Root       <path>    Framework root. Default: the script's own folder.
+  -ResetQueue           Clear the shared message queue (messages only; file-lock
+                        claims and clones are left intact), then exit. If -RepoUrl
+                        is also given, the queue is cleared first and setup runs
+                        after. HUMAN-ONLY: the agents have no command to do this.
   -Help, /?, --help, --?   Show this help and exit.
 
 EXAMPLES:
   .\$script -RepoUrl "https://github.com/you/yourproject.git"
   .\$script -RepoUrl "https://github.com/you/yourproject.git" ``
             -Designers designer_pragmatist,designer_purist -Workers worker_a,worker_b
+  .\$script -ResetQueue                 # wipe the queue between sessions, keep locks
 "@
 }
 
@@ -92,6 +116,57 @@ $wantHelp = $Help.IsPresent `
     -or ($RepoUrl -and $helpTokens -contains $RepoUrl) `
     -or ($HelpArgs | Where-Object { $helpTokens -contains $_ })
 if ($wantHelp) { Show-Usage; return }
+
+# --- human-only queue reset ---------------------------------------------------
+# Clears the `messages` table in the coordination DB and nothing else. The DB the
+# running agents use lives at <Root>\shared\state\coord.db (that's where the copied
+# shared\agent_db.py resolves it to), unless COORD_DB overrides it — mirror that
+# exact resolution here so we wipe the queue the crew is actually reading.
+function Reset-Queue {
+    param([string]$DbPath)
+
+    if (-not (Test-Path $DbPath)) {
+        Write-Host "[reset-queue] No coordination DB at $DbPath yet - nothing to reset." -ForegroundColor Yellow
+        return
+    }
+
+    # Delete messages only; leave the claims table alone. Also reset the message
+    # autoincrement so ids start back at 1 for a clean /process-queue --since.
+    $py = @'
+import sqlite3, sys
+db = sys.argv[1]
+c = sqlite3.connect(db, timeout=15)
+try:
+    n = c.execute("DELETE FROM messages").rowcount
+except sqlite3.OperationalError:
+    n = 0  # messages table not created yet
+if c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'").fetchone():
+    c.execute("DELETE FROM sqlite_sequence WHERE name='messages'")
+c.commit(); c.close()
+print(n)
+'@
+    # Run via a temp .py file rather than `python -c`: Windows PowerShell mangles
+    # the double-quotes embedded in an inline -c string when handing it to python.
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("reset_queue_" + [guid]::NewGuid().ToString('N') + ".py")
+    Set-Content -Path $tmp -Value $py -Encoding UTF8
+    try {
+        $deleted = & python $tmp $DbPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "[reset-queue] failed to clear the queue in $DbPath"
+        }
+    }
+    finally {
+        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "[reset-queue] Cleared $deleted message(s). File-lock claims left untouched." -ForegroundColor Green
+}
+
+if ($ResetQueue) {
+    $coordDb = if ($env:COORD_DB) { $env:COORD_DB } else { Join-Path $Root "shared\state\coord.db" }
+    Reset-Queue -DbPath $coordDb
+    if (-not $RepoUrl) { return }   # reset-only run: done
+    Write-Host ""
+}
 
 if (-not $RepoUrl) {
     Write-Host "ERROR: -RepoUrl is required.`n" -ForegroundColor Red

@@ -45,6 +45,7 @@ builds — those live in the target repo.
 - [x] Four agents tile into a 2×2 grid automatically.
 - [x] Each window knows its own identity and how to reach the shared store.
 - [x] A human can post a steering message into the queue from outside any window.
+- [x] The launcher opens a dedicated human control terminal: a live queue feed you can also type steering messages into (`monitor_queue.py`; `-NoControl` to skip). One-shot posting is also available via `inject_message.py`.
 - [x] More than four agents are handled gracefully (launcher detects every provisioned folder and opens one window per agent — none dropped; `-Max`/`-Only` focus a subset). Auto-arranging the windows into a grid is deferred as a nice-to-have (see parking lot).
 - [ ] Window layout survives a window being closed and relaunched.
 
@@ -58,6 +59,7 @@ builds — those live in the target repo.
 ## Integration
 
 - [x] Nothing lands on `main` automatically; integration is a deliberate act.
+- [x] Resetting the message queue (and releasing others' locks) is a human-only act — the agents have no skill or CLI command for it. Queue reset is `setup_agents.ps1 -ResetQueue`.
 - [ ] An optional integrator role/agent merges approved branches on request.
 - [ ] A real rebase conflict halts the worker and routes to coordination rather than a guessed resolution. *(documented in the sync skill; not yet enforced in code)*
 
@@ -92,7 +94,10 @@ Kept on purpose, so the reasoning isn't lost.
 
 ## Parking lot (ideas, not yet requirements)
 
-- A read-only "observer" window that just tails the queue and lock state live.
+- ~~A read-only "observer" window that just tails the queue and lock state live.~~
+  Largely delivered by the human control terminal (`monitor_queue.py`), which tails
+  the queue live (it also lets you post). A pure read-only / lock-state view is the
+  remaining slice.
 - Per-agent token/usage reporting surfaced into the queue.
 - A `message.md`-style file-drop steering mechanism (as in the API pipeline).
 - Auto-tiling the launched agent windows into a grid. Deferred: on Windows 11 the
