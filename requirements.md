@@ -19,6 +19,7 @@ builds — those live in the target repo.
 ## Coordination & safety
 
 - [x] Agents communicate through a single shared queue.
+- [x] Posting a message never fails on the content itself — arbitrary prose (newlines, quotes, apostrophes, parentheses, citations) survives intact, with no shell-quoting gymnastics required of the agent. *(`post` accepts `--stdin`; the `/post-message` skill pipes a here-string to it for any multi-line body.)*
 - [x] Two code workers never edit the same file simultaneously.
 - [x] File claims are atomic — all requested paths granted, or none.
 - [x] Overlapping claims by different workers are refused.

@@ -8,6 +8,7 @@
     - checks out a per-agent branch (workers only)
     - drops a role-specific CLAUDE.md (persona + rules + how to use the queue/locks)
     - installs the shared skills into the clone's .claude\commands\
+    - drops the convenience files dogit.bat and conversation.md into the clone root
     - writes a .claude\settings.json UserPromptSubmit hook that mirrors whatever the
       human types in that window onto the shared queue (tagged with the agent name)
   It also creates the shared coordination DB folder and copies agent_db.py — plus
@@ -172,6 +173,19 @@ function Install-AgentFiles {
     $cmds = Join-Path $AgentPath ".claude\commands"
     New-Item -ItemType Directory -Force -Path $cmds | Out-Null
     Copy-Item (Join-Path $SkillSource "*") $cmds -Recurse -Force
+
+    # Convenience files dropped into the clone's root: dogit.bat (stage/commit/push
+    # helper) and conversation.md (the workflow prompt the agent can run). Both live
+    # in the framework root; copy them if present, warn (don't fail) if missing.
+    foreach ($rootFile in @("dogit.bat", "conversation.md", "onboarding.md")) {
+        $src = Join-Path $Root $rootFile
+        if (Test-Path $src) {
+            Copy-Item $src (Join-Path $AgentPath $rootFile) -Force
+        }
+        else {
+            Write-Warning "$rootFile not found next to this script - not copied into $AgentName's clone."
+        }
+    }
 
     # UserPromptSubmit hook -> .claude\settings.json. Mirrors whatever the human
     # types in THIS window onto the shared queue (as 'human', tagged with this

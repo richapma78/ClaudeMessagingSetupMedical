@@ -85,6 +85,7 @@ crew\
   agent_db.py
   setup_agents.ps1
   launch_agents.ps1
+  onboarding.md  (project context you fill in; copied into every clone)
   skills\        (the 5 .md skill files)
   personas\      (the 5 .md persona files)
 ```
@@ -101,6 +102,13 @@ crew\
 
 ## Step 2 — Setup (run once)
 
+**Before you run setup, fill in `onboarding.md`.** This is where you give the crew
+the context they need about the target project — the goal, key constraints,
+conventions to follow, and where to start. Setup copies `onboarding.md` into the
+root of every agent's clone, so each agent can read it. It starts empty; write
+whatever you'd tell a new teammate on day one. (Edited it after a run? Re-run setup
+to push the new copy into the existing clones.)
+
 ```powershell
 cd C:\Projects\crew
 .\setup_agents.ps1 -RepoUrl "https://github.com/you/yourproject.git"
@@ -113,6 +121,7 @@ agents\designer_purist\        clone + CLAUDE.md + skills
 agents\designer_skeptic\       clone + CLAUDE.md + skills
 agents\worker_a\               clone on branch agent/worker_a
 agents\worker_b\               clone on branch agent/worker_b
+agents\<each>\onboarding.md    your onboarding.md, copied in for the agent to read
 shared\agent_db.py             the copy the agents call
 state\crew.json                roster manifest the launcher reads
 ```

@@ -245,7 +245,10 @@ def main():
     sub.add_parser("locks")
 
     p = sub.add_parser("post"); p.add_argument("--agent", required=True)
-    p.add_argument("--content", required=True); p.add_argument("--topic")
+    p.add_argument("--content", help="message body; omit and pass --stdin for long/multi-line text")
+    p.add_argument("--stdin", action="store_true",
+                   help="read the message body from stdin (avoids all shell-quoting of prose)")
+    p.add_argument("--topic")
     p.add_argument("--role", default="agent")
 
     rd = sub.add_parser("read"); rd.add_argument("--since", type=int, default=0)
@@ -269,7 +272,13 @@ def main():
     elif args.cmd == "locks":
         _print(list_locks())
     elif args.cmd == "post":
-        _print({"ok": True, "id": post(args.agent, args.content, args.topic, args.role)})
+        if args.stdin:
+            content = sys.stdin.read()
+        elif args.content is not None:
+            content = args.content
+        else:
+            ap.error("post requires --content TEXT or --stdin")
+        _print({"ok": True, "id": post(args.agent, content, args.topic, args.role)})
     elif args.cmd == "read":
         _print(read(args.since, unprocessed_only=args.unprocessed, exclude_agent=args.exclude))
     elif args.cmd == "mark":

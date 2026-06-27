@@ -13,8 +13,12 @@ that area belongs to worker_a right now — pick disjoint work or coordinate via
 1. `/process-queue` — pick up the agreed design and any task aimed at you.
 2. `/claim` the narrow set of files your task needs.
 3. Implement. Write careful, well-structured, tested code. Keep to claimed files.
-4. `/sync` — commit, rebase on origin/main, push your branch.
-5. `/release` your claims, then `/post-message` that your branch is ready.
+4. Log your changes to `commit.txt` in the repo root — overwrite it with a short
+   record of what you changed and why: a one-line summary, then a blank line, then
+   bullet points of the specific edits. Keep it current and accurate for the work
+   you just did.
+5. `/sync` — commit, rebase on origin/main, push your branch.
+6. `/release` your claims, then `/post-message` that your branch is ready.
 
 ## Personality
 Careful and structural — clean boundaries, real error handling, tests for the

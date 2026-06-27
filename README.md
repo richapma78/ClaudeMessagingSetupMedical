@@ -24,6 +24,7 @@ the code workers never collide.
 | `launch_agents.ps1` | Opens interactive Claude Code per agent in a tiled 2×2 grid. |
 | `skills/` | Slash commands installed into each clone: process-queue, post-message, claim, release, sync, plus the general-purpose delay, stopwatch. |
 | `personas/` | Per-agent CLAUDE.md templates (3 designers, 2 workers). |
+| `onboarding.md` | Project context for the crew. **Edit this before running setup** — it's copied into every agent's clone for them to read. |
 
 ## Prerequisites
 
@@ -32,6 +33,12 @@ the code workers never collide.
 - The scripts, `agent_db.py`, `skills/`, and `personas/` all sitting in one folder.
 
 ## Setup (run once)
+
+> **First, fill in `onboarding.md`.** Put whatever the crew should know about the
+> target project — goals, constraints, conventions, where to start. Setup copies it
+> into the root of every agent's clone, so each agent has it on hand to read. Edit
+> it *before* you run setup; re-run setup after any later edits to push the update
+> into existing clones.
 
 ```powershell
 .\setup_agents.ps1 -RepoUrl "https://github.com/you/yourproject.git"
@@ -44,6 +51,7 @@ agents\designer_purist\
 agents\designer_skeptic\
 agents\worker_a\              (clone on branch agent/worker_a)
 agents\worker_b\              (clone on branch agent/worker_b)
+agents\<each>\onboarding.md   (your onboarding.md, copied in for the agent to read)
 shared\agent_db.py
 shared\delay.py               (token-free pause; every agent's /delay)
 shared\stopwatch.py           (minute stopwatch; every agent's /stopwatch)
